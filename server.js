@@ -15,6 +15,14 @@ app.use(cors());
 // Permite o servidor entender JSON (O "óleo no motor")
 app.use(express.json());
 
+
+app.get('/api/config-pedido', (req, res) => {
+  return res.json({
+    whatsappNumber: process.env.WHATSAPP_NUMBER || '',
+    pixKey: process.env.PIX_KEY || process.env.CHAVE_PIX || ''
+  });
+});
+
 // ==========================================
 // ROTA 1: BUSCAR CARDÁPIO (BLINDADA COM TENANT_ID)
 // ==========================================
