@@ -16,6 +16,137 @@ app.use(cors());
 app.use(express.json());
 
 
+// Tabela de faixas de entrega por km
+function calcularTaxaPorKm(distanciaKm) {
+  if (distanciaKm <= 2) return 5.0;
+  if (distanciaKm <= 4) return 7.0;
+  if (distanciaKm <= 6) return 10.0;
+  if (distanciaKm <= 8) return 13.0;
+  return null; // Fora da área de entrega
+}
+
+// Cálculo matemático de reserva (linha reta x 1.3)
+function distanciaHaversineKm(lat1, lon1, lat2, lon2) {
+  const R = 6371;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos((lat1 * Math.PI) / 180) *
+    Math.cos((lat2 * Math.PI) / 180) *
+    Math.sin(dLon / 2) *
+    Math.sin(dLon / 2);
+  const reta = R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return reta * 1.3;
+}
+
+// Rota para calcular taxa de entrega por distância
+app.post('/api/calcular-entrega', async (req, res) => {
+  try {
+    const { cep, rua, numero, bairro, cidade } = req.body;
+    const lojaLat = Number(process.env.LOJA_LAT);
+    const lojaLng = Number(process.env.LOJA_LNG);
+
+    if (!lojaLat || !lojaLng) {
+      return res.status(500).json({
+        erro: 'Coordenadas da loja não configuradas.'
+      });
+    }
+
+    let logradouro = (rua || '').trim();
+    let localidade = (cidade || 'Recife').trim();
+    let uf = 'PE';
+
+    // 1. Consulta ViaCEP se houver CEP com 8 dígitos
+    const cepLimpo = String(cep || '').replace(/\D/g, '');
+    if (cepLimpo.length === 8) {
+      const respCep = await fetch(
+        `https://viacep.com.br/ws/${cepLimpo}/json/`
+      );
+      const dadosCep = await respCep.json();
+      if (!dadosCep.erro) {
+        logradouro = dadosCep.logradouro || logradouro;
+        localidade = dadosCep.localidade || localidade;
+        uf = dadosCep.uf || uf;
+      }
+    }
+
+    if (!logradouro) {
+      return res.status(400).json({
+        erro: 'Informe um CEP válido ou o nome da rua.'
+      });
+    }
+
+    // 2. Converte endereço em coordenadas via Nominatim
+    const consulta = `${logradouro}, ${numero || ''}, ${bairro || ''}, ${localidade}, ${uf}, Brasil`;
+    const urlGeo =
+      'https://nominatim.openstreetmap.org/search' +
+      `?format=json&limit=1&q=${encodeURIComponent(consulta)}`;
+
+    const respGeo = await fetch(urlGeo, {
+      headers: { 'User-Agent': 'SkewersOrderApp/1.0' }
+    });
+    const listaGeo = await respGeo.json();
+
+    if (!Array.isArray(listaGeo) || listaGeo.length === 0) {
+      return res.status(404).json({
+        erro: 'Endereço não encontrado. Confira CEP e rua.'
+      });
+    }
+
+    const cliLat = Number(listaGeo[0].lat);
+    const cliLng = Number(listaGeo[0].lon);
+
+    // 3. Mede distância real de rua via OSRM gratuito
+    let distanciaKm = null;
+    try {
+      const urlRota =
+        'https://router.project-osrm.org/route/v1/driving/' +
+        `${lojaLng},${lojaLat};${cliLng},${cliLat}?overview=false`;
+      const respRota = await fetch(urlRota);
+      const dadosRota = await respRota.json();
+      if (
+        dadosRota.code === 'Ok' &&
+        dadosRota.routes &&
+        dadosRota.routes[0]
+      ) {
+        distanciaKm = dadosRota.routes[0].distance / 1000;
+      }
+    } catch (_) {
+      // Usa o cálculo matemático se o OSRM oscilar
+    }
+
+    if (distanciaKm === null) {
+      distanciaKm = distanciaHaversineKm(
+        lojaLat,
+        lojaLng,
+        cliLat,
+        cliLng
+      );
+    }
+
+    const taxaEntrega = calcularTaxaPorKm(distanciaKm);
+    if (taxaEntrega === null) {
+      return res.status(400).json({
+        erro: `Distância de ${distanciaKm.toFixed(1)} km fora da área.`
+      });
+    }
+
+    return res.json({
+      distanciaKm: Number(distanciaKm.toFixed(1)),
+      taxaEntrega,
+      ruaPreenchida: logradouro,
+      cidadePreenchida: localidade
+    });
+  } catch (erro) {
+    console.error('Erro em /api/calcular-entrega:', erro);
+    return res.status(500).json({
+      erro: 'Erro interno ao calcular a taxa de entrega.'
+    });
+  }
+});
+
+
 app.get('/api/config-pedido', (req, res) => {
   return res.json({
     whatsappNumber: process.env.WHATSAPP_NUMBER || '',
