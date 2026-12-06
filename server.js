@@ -16,13 +16,14 @@ app.use(cors());
 app.use(express.json());
 
 
-// Tabela de faixas de entrega por km
+// Taxa base até 3 km + R$ 2,00 por km adicional
 function calcularTaxaPorKm(distanciaKm) {
-  if (distanciaKm <= 2) return 5.0;
-  if (distanciaKm <= 4) return 7.0;
-  if (distanciaKm <= 6) return 10.0;
-  if (distanciaKm <= 8) return 13.0;
-  return null; // Fora da área de entrega
+  if (distanciaKm <= 3.0) return 6.0;
+  if (distanciaKm <= 10.0) {
+    const kmExtras = Math.ceil(distanciaKm - 3.0);
+    return 6.0 + kmExtras * 2.0;
+  }
+  return null; // Acima de 10 km: fora da área de entrega
 }
 
 // Cálculo matemático de reserva (linha reta x 1.3)
