@@ -17,28 +17,14 @@ app.use(express.json());
 
 
 // Taxa base até 3 km + R$ 2,00 por km adicional
-function calcularTaxaPorKm(distanciaKm) {
+// Taxa base até 3 km + R$ 2,00 por km adicional até o raio máximo
+function calcularTaxaPorKm(distanciaKm, raioMaxKm = 10) {
   if (distanciaKm <= 3.0) return 6.0;
-  if (distanciaKm <= 10.0) {
+  if (distanciaKm <= raioMaxKm) {
     const kmExtras = Math.ceil(distanciaKm - 3.0);
     return 6.0 + kmExtras * 2.0;
   }
-  return null; // Acima de 10 km: fora da área de entrega
-}
-
-// Cálculo matemático de reserva (linha reta x 1.3)
-function distanciaHaversineKm(lat1, lon1, lat2, lon2) {
-  const R = 6371;
-  const dLat = ((lat2 - lat1) * Math.PI) / 180;
-  const dLon = ((lon2 - lon1) * Math.PI) / 180;
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos((lat1 * Math.PI) / 180) *
-    Math.cos((lat2 * Math.PI) / 180) *
-    Math.sin(dLon / 2) *
-    Math.sin(dLon / 2);
-  const reta = R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return reta * 1.3;
+  return null; // Acima do raio máximo: fora da área de entrega
 }
 
 // Rota para calcular taxa de entrega por distância
@@ -126,15 +112,25 @@ app.post('/api/calcular-entrega', async (req, res) => {
       );
     }
 
-    const taxaEntrega = calcularTaxaPorKm(distanciaKm);
+    // 4. Valida distância e aplica limite máximo (RAIO_MAX_KM)
+    const raioMaxKm = Number(process.env.RAIO_MAX_KM || 10);
+    const distanciaNum = Number(distanciaKm);
+
+    if (!Number.isFinite(distanciaNum) || distanciaNum <= 0) {
+      return res.status(400).json({
+        erro: 'Não foi possível calcular a distância para este endereço.'
+      });
+    }
+
+    const taxaEntrega = calcularTaxaPorKm(distanciaNum, raioMaxKm);
     if (taxaEntrega === null) {
       return res.status(400).json({
-        erro: `Distância de ${distanciaKm.toFixed(1)} km fora da área.`
+        erro: `Distância de ${distanciaNum.toFixed(1)} km fora da área (limite de ${raioMaxKm} km).`
       });
     }
 
     return res.json({
-      distanciaKm: Number(distanciaKm.toFixed(1)),
+      distanciaKm: Number(distanciaNum.toFixed(1)),
       taxaEntrega,
       ruaPreenchida: logradouro,
       cidadePreenchida: localidade
@@ -182,6 +178,30 @@ app.get('/api/cardapio', async (req, res) => {
 app.post('/api/pedidos', async (req, res) => {
   const { tenantId, clienteNome, total, tipoEntrega, carrinho } = req.body;
 
+  if (!Array.isArray(carrinho) || carrinho.length === 0) {
+    return res.status(400).json({ erro: 'Carrinho vazio ou inválido.' });
+  }
+
+  const totalNum = Number(total);
+  if (!Number.isFinite(totalNum) || totalNum <= 0) {
+    return res.status(400).json({ erro: 'Total do pedido inválido.' });
+  }
+
+  const somaItens = carrinho.reduce((acc, item) => {
+    const qtd = Number(item.quantidade) || 0;
+    const preco = Number(item.preco) || 0;
+    return acc + qtd * preco;
+  }, 0);
+
+  const tipoNorm = String(tipoEntrega || '').toLowerCase().trim();
+  const ehEntrega = tipoNorm === 'entrega' || tipoNorm === 'entregar';
+
+  if (ehEntrega && totalNum <= somaItens) {
+    return res.status(400).json({
+      erro: 'Taxa de entrega ausente ou inválida para pedido de entrega.'
+    });
+  }
+
   const idDoNovoPedido = crypto.randomUUID();
   const client = await pool.connect();
 
@@ -192,7 +212,7 @@ app.post('/api/pedidos', async (req, res) => {
       INSERT INTO pedidos (id, tenant_id, cliente_nome, total, tipo_entrega) 
       VALUES ($1, $2, $3, $4, $5) RETURNING *;
     `;
-    const valPedido = [idDoNovoPedido, tenantId, clienteNome, total, tipoEntrega];
+    const valPedido = [idDoNovoPedido, tenantId, clienteNome, totalNum, tipoEntrega];
     const resultadoPedido = await client.query(queryPedido, valPedido);
 
     const queryItem = `
@@ -205,9 +225,11 @@ app.post('/api/pedidos', async (req, res) => {
       const valItem = [idDoNovoPedido, item.id, item.quantidade, item.preco];
       await client.query(queryItem, valItem);
 
-      // === PASSO 3: BAIXA NO ESTOQUE ===
-      // Usa o nome correto da coluna revelado no Neon: 'estoque'
-      const queryBaixa = `UPDATE produtos SET estoque = estoque - $1 WHERE id = $2`;
+      const queryBaixa = `
+        UPDATE produtos
+        SET estoque = GREATEST(estoque - $1, 0)
+        WHERE id = $2
+      `;
       await client.query(queryBaixa, [item.quantidade, item.id]);
     }
 
@@ -474,73 +496,7 @@ app.post('/admin/estornar', async (req, res) => {
   }
 });
 
-// ROTA 2: Salvar pedido + Baixa automática de estoque
-app.post('/api/pedidos', async (req, res) => {
-  const {
-    tenantId,
-    clienteNome,
-    total,
-    tipoEntrega,
-    carrinho
-  } = req.body;
 
-  const idDoNovoPedido = crypto.randomUUID();
-  const client = await pool.connect();
-
-  try {
-    await client.query('BEGIN');
-
-    const queryPedido = `
-      INSERT INTO pedidos
-      (id, usuario_id, cliente_nome, total, tipo_entrega)
-      VALUES ($1, $2, $3, $4, $5)
-      RETURNING *;
-    `;
-    const valPedido = [
-      idDoNovoPedido,
-      tenantId,
-      clienteNome,
-      total,
-      tipoEntrega
-    ];
-    await client.query(queryPedido, valPedido);
-
-    const queryItem = `
-      INSERT INTO itens_pedido
-      (pedido_id, produto_id, quantidade, preco_unitario)
-      VALUES ($1, $2, $3, $4)
-    `;
-
-    const queryBaixa = `
-      UPDATE produtos
-      SET estoque = GREATEST(estoque - $1, 0)
-      WHERE id = $2
-    `;
-
-    for (let item of carrinho) {
-      const valItem = [
-        idDoNovoPedido,
-        item.id,
-        item.quantidade,
-        item.preco
-      ];
-      await client.query(queryItem, valItem);
-      await client.query(queryBaixa, [item.quantidade, item.id]);
-    }
-
-    await client.query('COMMIT');
-    return res.status(201).json({
-      mensagem: 'Pedido salvo com sucesso!',
-      id: idDoNovoPedido
-    });
-  } catch (erro) {
-    await client.query('ROLLBACK');
-    console.error('Erro ao gravar pedido:', erro);
-    return res.status(500).json({ erro: 'Falha ao gravar' });
-  } finally {
-    client.release();
-  }
-});
 
 
 // ==========================================
