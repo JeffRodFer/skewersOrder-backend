@@ -45,6 +45,7 @@ app.post('/api/calcular-entrega', async (req, res) => {
     let uf = 'PE';
 
     // 1. Consulta ViaCEP se houver CEP com 8 dígitos
+    // 1. Consulta ViaCEP se houver CEP com 8 dígitos
     const cepLimpo = String(cep || '').replace(/\D/g, '');
     if (cepLimpo.length === 8) {
       const respCep = await fetch(
