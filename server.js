@@ -44,7 +44,7 @@ app.post('/api/calcular-entrega', async (req, res) => {
     let localidade = (cidade || 'Recife').trim();
     let uf = 'PE';
 
-    // 1. Consulta ViaCEP se houver CEP com 8 dígitos
+
     // 1. Consulta ViaCEP se houver CEP com 8 dígitos
     const cepLimpo = String(cep || '').replace(/\D/g, '');
     if (cepLimpo.length === 8) {
@@ -123,10 +123,16 @@ app.post('/api/calcular-entrega', async (req, res) => {
       });
     }
 
+    if (distanciaNum > raioMaxKm) {
+      return res.status(400).json({
+        erro: `Entrega inviável: distância de ${distanciaNum.toFixed(1)} km acima do limite de ${raioMaxKm} km.`
+      });
+    }
+
     const taxaEntrega = calcularTaxaPorKm(distanciaNum, raioMaxKm);
     if (taxaEntrega === null) {
       return res.status(400).json({
-        erro: `Distância de ${distanciaNum.toFixed(1)} km fora da área (limite de ${raioMaxKm} km).`
+        erro: `Entrega inviável: distância de ${distanciaNum.toFixed(1)} km fora da área.`
       });
     }
 
