@@ -16,15 +16,16 @@ app.use(cors());
 app.use(express.json());
 
 
-// Taxa base até 3 km + R$ 2,00 por km adicional
-// Taxa base até 3 km + R$ 2,00 por km adicional até o raio máximo
+// Exemplo mais suave: R$ 5,00 até 3 km + R$ 1,50 por km extra
 function calcularTaxaPorKm(distanciaKm, raioMaxKm = 10) {
-  if (distanciaKm <= 3.0) return 6.0;
-  if (distanciaKm <= raioMaxKm) {
-    const kmExtras = Math.ceil(distanciaKm - 3.0);
-    return 6.0 + kmExtras * 2.0;
+  if (!Number.isFinite(distanciaKm) || distanciaKm <= 0 || distanciaKm > raioMaxKm) {
+    return null;
   }
-  return null; // Acima do raio máximo: fora da área de entrega
+  if (distanciaKm <= 3.0) return 5.0;
+
+  const kmExtras = Math.ceil(distanciaKm - 3.0);
+  const total = 5.0 + kmExtras * 1.5;
+  return Number(total.toFixed(2));
 }
 
 // Rota para calcular taxa de entrega por distância
@@ -140,7 +141,8 @@ app.post('/api/calcular-entrega', async (req, res) => {
       distanciaKm: Number(distanciaNum.toFixed(1)),
       taxaEntrega,
       ruaPreenchida: logradouro,
-      cidadePreenchida: localidade
+      cidadePreenchida: localidade,
+      enderecoEncontrado: listaGeo[0].display_name
     });
   } catch (erro) {
     console.error('Erro em /api/calcular-entrega:', erro);
