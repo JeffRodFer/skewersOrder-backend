@@ -173,7 +173,7 @@ app.post('/api/calcular-entrega', async (req, res) => {
       taxaEntrega,
       ruaPreenchida: logradouro,
       cidadePreenchida: localidade,
-      enderecoEncontrado: listaGeo[0].display_name
+      enderecoEncontrado: geoEncontrado.display_name || ''
     });
   } catch (erro) {
     console.error('Erro em /api/calcular-entrega:', erro);
