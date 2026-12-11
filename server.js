@@ -28,6 +28,28 @@ function calcularTaxaPorKm(distanciaKm, raioMaxKm = 10) {
   return Number(total.toFixed(2));
 }
 
+
+// Função auxiliar fora da rota (coloque acima de app.post('/api/calcular-entrega', ...))
+async function buscarCoordenadasNominatim(tentativas) {
+  for (const consulta of tentativas) {
+    if (!consulta) continue;
+
+    const urlGeo =
+      'https://nominatim.openstreetmap.org/search' +
+      `?format=json&limit=1&countrycodes=br&q=${encodeURIComponent(consulta)}`;
+
+    const respGeo = await fetch(urlGeo, {
+      headers: { 'User-Agent': 'SkewersOrderApp/1.0' }
+    });
+    const listaGeo = await respGeo.json();
+
+    if (Array.isArray(listaGeo) && listaGeo.length > 0) {
+      return listaGeo[0];
+    }
+  }
+  return null;
+}
+
 // Rota para calcular taxa de entrega por distância
 app.post('/api/calcular-entrega', async (req, res) => {
   try {
@@ -41,10 +63,10 @@ app.post('/api/calcular-entrega', async (req, res) => {
       });
     }
 
-    let logradouro = (rua || '').trim();
+    const ruaDigitada = (rua || '').trim();
+    let logradouro = ruaDigitada;
     let localidade = (cidade || 'Recife').trim();
     let uf = 'PE';
-
 
     // 1. Consulta ViaCEP se houver CEP com 8 dígitos
     const cepLimpo = String(cep || '').replace(/\D/g, '');
@@ -66,25 +88,34 @@ app.post('/api/calcular-entrega', async (req, res) => {
       });
     }
 
-    // 2. Converte endereço em coordenadas via Nominatim
-    const consulta = `${logradouro}, ${numero || ''}, ${bairro || ''}, ${localidade}, ${uf}, Brasil`;
-    const urlGeo =
-      'https://nominatim.openstreetmap.org/search' +
-      `?format=json&limit=1&q=${encodeURIComponent(consulta)}`;
+    // 2. Converte endereço em coordenadas via Nominatim (com fallback em cascata)
+    const montarConsulta = (nomeRua, comNumero) =>
+      [nomeRua, comNumero ? numero : '', bairro, localidade, uf, 'Brasil']
+        .map((p) => String(p || '').trim())
+        .filter(Boolean)
+        .join(', ');
 
-    const respGeo = await fetch(urlGeo, {
-      headers: { 'User-Agent': 'SkewersOrderApp/1.0' }
-    });
-    const listaGeo = await respGeo.json();
+    const tentativas = [
+      montarConsulta(logradouro, true),
+      montarConsulta(logradouro, false)
+    ];
 
-    if (!Array.isArray(listaGeo) || listaGeo.length === 0) {
+    // Se o ViaCEP alterou o nome da rua e o usuário digitou outra, tenta também a digitada
+    if (ruaDigitada && ruaDigitada !== logradouro) {
+      tentativas.push(montarConsulta(ruaDigitada, true));
+      tentativas.push(montarConsulta(ruaDigitada, false));
+    }
+
+    const geoEncontrado = await buscarCoordenadasNominatim(tentativas);
+
+    if (!geoEncontrado) {
       return res.status(404).json({
         erro: 'Endereço não encontrado. Confira CEP e rua.'
       });
     }
 
-    const cliLat = Number(listaGeo[0].lat);
-    const cliLng = Number(listaGeo[0].lon);
+    const cliLat = Number(geoEncontrado.lat);
+    const cliLng = Number(geoEncontrado.lon);
 
     // 3. Mede distância real de rua via OSRM gratuito
     let distanciaKm = null;
