@@ -155,21 +155,24 @@ app.post('/api/calcular-entrega', async (req, res) => {
       });
     }
 
+    const distanciaFormatada = distanciaNum.toFixed(1);
+    const distanciaPtBr = distanciaFormatada.replace('.', ',');
+
     if (distanciaNum > raioMaxKm) {
       return res.status(400).json({
-        erro: `Entrega inviável: distância de ${distanciaNum.toFixed(1)} km acima do limite de ${raioMaxKm} km.`
+        erro: `Entrega inviável: distância de ${distanciaPtBr} km acima do limite de ${raioMaxKm} km.`
       });
     }
 
     const taxaEntrega = calcularTaxaPorKm(distanciaNum, raioMaxKm);
     if (taxaEntrega === null) {
       return res.status(400).json({
-        erro: `Entrega inviável: distância de ${distanciaNum.toFixed(1)} km fora da área.`
+        erro: `Entrega inviável: distância de ${distanciaPtBr} km fora da área.`
       });
     }
 
     return res.json({
-      distanciaKm: Number(distanciaNum.toFixed(1)),
+      distanciaKm: Number(distanciaFormatada),
       taxaEntrega,
       ruaPreenchida: logradouro,
       cidadePreenchida: localidade,
