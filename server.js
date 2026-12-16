@@ -656,20 +656,42 @@ app.get('/api/relatorios/pedidos/:tenantId', async (req, res) => {
   try {
     const sql = `
       SELECT
-        cliente_nome,
-        total,
-        tipo_entrega,
-        farofa,
-        vinagrete,
-        observacoes,
-        data_pedido AT TIME ZONE 'America/Recife' AS hora_local
-      FROM pedidos
-      WHERE tenant_id = $1
+        p.id,
+        p.cliente_nome,
+        p.total,
+        p.tipo_entrega,
+        p.farofa,
+        p.vinagrete,
+        p.observacoes,
+        p.data_pedido AT TIME ZONE 'America/Recife' AS hora_local,
+        COALESCE(
+          json_agg(
+            json_build_object(
+              'nome', pr.nome,
+              'quantidade', ip.quantidade,
+              'preco_unitario', ip.preco_unitario
+            )
+          ) FILTER (WHERE ip.id IS NOT NULL),
+          '[]'
+        ) AS itens
+      FROM pedidos p
+      LEFT JOIN itens_pedido ip ON ip.pedido_id = p.id
+      LEFT JOIN produtos pr ON pr.id = ip.produto_id
+      WHERE p.tenant_id = $1
         AND DATE(
-          (data_pedido AT TIME ZONE 'America/Recife')
+          (p.data_pedido AT TIME ZONE 'America/Recife')
           - INTERVAL '3 hours'
         ) BETWEEN $2 AND $3
-      ORDER BY data_pedido DESC
+      GROUP BY
+        p.id,
+        p.cliente_nome,
+        p.total,
+        p.tipo_entrega,
+        p.farofa,
+        p.vinagrete,
+        p.observacoes,
+        p.data_pedido
+      ORDER BY p.data_pedido DESC
     `;
 
     const { rows } = await pool.query(sql, [
