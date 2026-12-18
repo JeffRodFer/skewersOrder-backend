@@ -369,15 +369,16 @@ app.get('/api/relatorios/top5/:tenantId', async (req, res) => {
 app.post('/admin/atualizar', async (req, res) => {
   const { usuario, senha, idProduto, disponivel } = req.body;
 
-  // ADICIONE ESTA LINHA:
-  console.log("O botão enviou:", usuario, senha);
+  
 
   const userCerto = process.env.ADMIN_USER;
   const hashCerto = process.env.ADMIN_PASS_HASH;
 
-  // 1. Verifica se o usuário está correto
+  // Passo 1: Verifica o usuário. Se estiver errado, já barra aqui.
   if (usuario !== userCerto) {
-    return res.status(401).json({ erro: 'Usuário incorreto!' });
+    return res.status(401).json({
+      erro: 'Usuário incorreto'
+    });
   }
 
   try {
