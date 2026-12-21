@@ -3,7 +3,8 @@ const cors = require('cors');
 require('dotenv').config();
 const pool = require('./db');
 const bcrypt = require('bcrypt');
-const crypto = require('crypto'); // <-- ADICIONE ESTA LINHA AQUI
+const crypto = require('crypto');
+const exigirAdmin = require('./middleware/authAdmin');
 const app = express();
 
 // ==========================================
@@ -543,51 +544,98 @@ app.post('/admin/estornar', async (req, res) => {
 });
 
 
-app.post('/api/relatorios/enviar-email', async (req, res) => {
-  const { tenantId, inicio, fim, emailDestino, textoRelatorio } = req.body || {};
+app.post(
+  '/api/relatorios/enviar-email',
+  exigirAdmin,
+  async (req, res) => {
+    const {
+      inicio,
+      fim,
+      emailDestino,
+      textoRelatorio,
+    } = req.body || {};
 
-  const destino = typeof emailDestino === 'string' ? emailDestino.trim() : '';
-  const texto = typeof textoRelatorio === 'string' ? textoRelatorio.trim() : '';
+    const tenantId =
+      req.admin?.tenantId ||
+      req.body?.tenantId ||
+      'default';
 
-  if (!destino || !texto) {
-    return res.status(400).json({ erro: 'Informe o e-mail e o relatório.' });
-  }
+    const destino =
+      typeof emailDestino === 'string'
+        ? emailDestino.trim()
+        : '';
 
-  if (!process.env.RESEND_API_KEY) {
-    return res.status(500).json({ erro: 'RESEND_API_KEY não configurada no servidor.' });
-  }
+    const texto =
+      typeof textoRelatorio === 'string'
+        ? textoRelatorio.trim()
+        : '';
 
-  const remetente = process.env.RESEND_FROM || 'Relatorios <onboarding@resend.dev>';
-  const assunto = `Relatório de Pedidos (${inicio || 'início'} a ${fim || 'fim'}) - Loja ${tenantId || 'default'}`;
-
-  try {
-    const resp = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from: remetente,
-        to: [destino],
-        subject: assunto,
-        text: texto,
-      }),
-    });
-
-    if (!resp.ok) {
-      const detalhe = await resp.text();
-      console.error('Erro Resend:', resp.status, detalhe);
-      return res.status(502).json({ erro: 'Falha ao enviar e-mail.' });
+    if (!destino || !texto) {
+      return res.status(400).json({
+        erro: 'Informe o e-mail e o relatório.',
+      });
     }
 
-    const dados = await resp.json().catch(() => ({}));
-    return res.json({ ok: true, mensagem: 'Relatório enviado por e-mail!', id: dados.id });
-  } catch (erro) {
-    console.error('Erro na rota de e-mail:', erro);
-    return res.status(500).json({ erro: 'Erro interno ao enviar e-mail.' });
+    if (!process.env.RESEND_API_KEY) {
+      return res.status(500).json({
+        erro: 'RESEND_API_KEY não configurada.',
+      });
+    }
+
+    const remetente =
+      process.env.RESEND_FROM ||
+      'Relatorios <onboarding@resend.dev>';
+
+    const assunto =
+      `Relatório de Pedidos ` +
+      `(${inicio || 'início'} a ${fim || 'fim'}) ` +
+      `- Loja ${tenantId}`;
+
+    try {
+      const resp = await fetch(
+        'https://api.resend.com/emails',
+        {
+          method: 'POST',
+          headers: {
+            Authorization:
+              `Bearer ${process.env.RESEND_API_KEY}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            from: remetente,
+            to: [destino],
+            subject: assunto,
+            text: texto,
+          }),
+        }
+      );
+
+      if (!resp.ok) {
+        const detalhe = await resp.text();
+        console.error(
+          'Erro Resend:',
+          resp.status,
+          detalhe
+        );
+        return res.status(502).json({
+          erro: 'Falha ao enviar e-mail.',
+        });
+      }
+
+      const dados = await resp.json().catch(() => ({}));
+      return res.json({
+        ok: true,
+        mensagem: 'Relatório enviado por e-mail!',
+        id: dados.id,
+      });
+    } catch (erro) {
+      console.error('Erro na rota de e-mail:', erro);
+      return res.status(500).json({
+        erro: 'Erro interno ao enviar e-mail.',
+      });
+    }
   }
-});
+);
 
 
 
