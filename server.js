@@ -310,35 +310,40 @@ console.log('Diagnóstico do login:', {
 
 
 // 2. ROTA (Note a palavra 'async' adicionada antes do req, res)
-app.post('/admin/login', async (req, res) => {
+const jwt = require('jsonwebtoken');
 
+app.post('/admin/login', async (req, res) => {
   const { usuario, senha } = req.body;
 
   const userCerto = process.env.ADMIN_USER;
   const hashCerto = process.env.ADMIN_PASS_HASH;
 
-  // ADICIONE ESTES DOIS CONSOLE.LOG AQUI:
-  console.log("1. Senha que chegou do site:", senha);
-  console.log("2. Hash lido do arquivo .env:", hashCerto);
-
-  // Passo 1: Verifica o usuário. Se estiver errado, já barra aqui.
-  if (usuario !== userCerto) {
-    return res.status(401).json({
-      erro: 'Usuário incorreto'
-    });
+  if (!process.env.JWT_SECRET) {
+    console.error('JWT_SECRET não configurado no ambiente.');
+    return res.status(500).json({ erro: 'Erro de configuração de autenticação.' });
   }
 
-  // Passo 2: Verifica a senha usando o bcrypt
+  if (usuario !== userCerto) {
+    return res.status(401).json({ erro: 'Usuário incorreto' });
+  }
+
   try {
-    //
     const senhaValida = await bcrypt.compare(senha, hashCerto);
 
-    if (senhaValida === true) {
-      return res.json({ mensagem: 'Acesso liberado!' });
-    } else {
+    if (!senhaValida) {
       return res.status(401).json({ erro: 'Senha incorreta' });
     }
 
+    const token = jwt.sign(
+      { role: 'admin', usuario },
+      process.env.JWT_SECRET,
+      { expiresIn: '12h' }
+    );
+
+    return res.json({
+      mensagem: 'Acesso liberado!',
+      token
+    });
   } catch (erro) {
     console.error('Erro na verificação do Hash:', erro);
     return res.status(500).json({ erro: 'Erro interno no servidor' });
