@@ -1,15 +1,16 @@
 const express = require('express');
 const cors = require('cors');
 require('dotenv').config();
+const jwt = require('jsonwebtoken'); // faltava aqui se você usa jwt.sign no server.js
 const pool = require('./db');
 const bcrypt = require('bcrypt');
 const crypto = require('crypto');
 const exigirAdmin = require('./middleware/authAdmin');
+
+
 const app = express();
 
-// ==========================================
-// 1. CONFIGURAÇÕES GERAIS
-// ==========================================
+
 // Permite comunicação do seu Front-end com o Back-end
 app.use(cors());
 
@@ -302,25 +303,27 @@ app.post('/api/pedidos', async (req, res) => {
 // 3. ROTAS DE ADMINISTRAÇÃO (Gerente)
 // ==========================================
 
-// Diagnóstico do login (Aparece apenas no terminal do VS Code)
+// Diagnóstico do login (aparece no terminal / logs do servidor)
 console.log('Diagnóstico do login:', {
   adminUserConfigurado: Boolean(process.env.ADMIN_USER),
-  adminPassConfigurada: Boolean(process.env.ADMIN_PASS)
+  adminPassHashConfigurado: Boolean(process.env.ADMIN_PASS_HASH),
+  jwtSecretConfigurado: Boolean(process.env.JWT_SECRET)
 });
 
-
-// 2. ROTA (Note a palavra 'async' adicionada antes do req, res)
-const jwt = require('jsonwebtoken');
-
+// Rota de login admin
 app.post('/admin/login', async (req, res) => {
-  const { usuario, senha } = req.body;
+  const { usuario, senha } = req.body || {};
 
   const userCerto = process.env.ADMIN_USER;
   const hashCerto = process.env.ADMIN_PASS_HASH;
 
-  if (!process.env.JWT_SECRET) {
-    console.error('JWT_SECRET não configurado no ambiente.');
+  if (!process.env.JWT_SECRET || !userCerto || !hashCerto) {
+    console.error('Variáveis de autenticação ausentes no ambiente.');
     return res.status(500).json({ erro: 'Erro de configuração de autenticação.' });
+  }
+
+  if (typeof usuario !== 'string' || typeof senha !== 'string') {
+    return res.status(400).json({ erro: 'Informe usuário e senha.' });
   }
 
   if (usuario !== userCerto) {
